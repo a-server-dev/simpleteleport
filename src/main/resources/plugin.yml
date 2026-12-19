@@ -4,7 +4,7 @@ version: '${version}'
 main: com.alpha6000.simpleteleport.Simpleteleport
 api-version: '26.3'
 load: POSTWORLD
-softdepend: [dynmap, Vault]
+softdepend: [dynmap, Vault, PlugWiki]
 commands:
   stp:
     description: Simple Teleport のGUIとテレポート機能を使用します。

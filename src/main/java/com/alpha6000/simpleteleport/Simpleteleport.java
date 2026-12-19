@@ -1,5 +1,7 @@
 package com.alpha6000.simpleteleport;
 
+import com.alpha6000.simpleteleport.wiki.PlugWikiClient;
+import com.alpha6000.simpleteleport.wiki.WikiPages;
 import com.alpha6000.simpleteleport.book.Editor;
 import com.alpha6000.simpleteleport.book.Requests;
 import com.alpha6000.simpleteleport.book.Stands;
@@ -45,6 +47,7 @@ public final class Simpleteleport extends JavaPlugin {
     private PointMarkers pointMarkers;
     /** Dynmap, when installed; null otherwise. */
     private MapIcons mapIcons;
+    private WikiPages wikiPages;
 
     @Override
     public void onEnable() {
@@ -86,6 +89,14 @@ public final class Simpleteleport extends JavaPlugin {
             command.setTabCompleter(stp);
         }
 
+        // PlugWiki: does nothing when PlugWiki is not installed.
+        PlugWikiClient wiki = new PlugWikiClient(this, getConfig().getString("wiki-root", "SimpleTeleport"));
+        wikiPages = new WikiPages(this, wiki, settings, books, places, worldRules, effects);
+        books.setOnChange(wikiPages::refreshSoon);
+        places.setOnChange(wikiPages::refreshSoon);
+        worldRules.setOnChange(wikiPages::refreshSoon);
+        wikiPages.start();
+
         register(worldRules, teleporter, new VoidRescue(worldRules, teleporter), slots, requests,
                 stands, pointMarkers, menu, effectShop, new LegacyItems(this));
     }
@@ -99,6 +110,9 @@ public final class Simpleteleport extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (wikiPages != null) {
+            wikiPages.stop();
+        }
         if (mapIcons != null) {
             mapIcons.stop();
         }
@@ -144,6 +158,9 @@ public final class Simpleteleport extends JavaPlugin {
         }
         if (!worldRules.reload()) {
             failed.add("worlds.yml");
+        }
+        if (wikiPages != null) {
+            wikiPages.refreshSoon(); // settings and effect prices may have changed
         }
         return failed;
     }

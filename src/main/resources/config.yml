@@ -46,3 +46,7 @@ effects:
   # feather_warp / sweat_warp / angry_warp / food_warp / slime_warp /
   # spotlight_destination / confetti_destination / egg_destination / slime_destination
   prices: {}
+
+# PlugWiki（同じサーバーに PlugWiki が入っている時だけ使われます）
+# Wiki に載せるページの置き場所。ページは「SimpleTeleport/コマンド」のような名前になります。
+wiki-root: SimpleTeleport

@@ -6,6 +6,7 @@
 - 対応: Paper 26.3 / Java 25
 - 任意: [Dynmap](https://github.com/webbukkit/dynmap)（入っていれば共有地点を地図に表示）
 - 任意: [Vault](https://github.com/MilkBowl/Vault) と経済プラグイン（入っていればワープ演出を買える）
+- 任意: [PlugWiki](https://github.com/Eigorians/PlugWiki)（入っていれば説明ページと地点一覧などを Wiki に載せる）
 
 ## できること
 
@@ -51,6 +52,12 @@
 - 共有地点をマーカーとして表示します。レイヤーはグループごとに分かれ、最初から表示するかをグループごとに決められます。
 - OP は地点の詳細画面から imgur の画像 URL を入れて、マーカーのアイコンにできます。
 
+### PlugWiki 連携
+- 同じサーバーに PlugWiki があれば、起動時に説明ページ（`src/main/resources/wiki/`）を Wiki に送ります。
+- 共有テレポート地点・ロビーとイベント・ワープ演出の品揃え・設定値のページは、データが変わると自動で送り直します。
+- ページは `config.yml` の `wiki-root`（初期値 `SimpleTeleport`）の下に置かれます。管理者向けの情報は載せません。
+- 説明ページを直す時は `src/main/resources/wiki/` の Markdown を直します。変更したら `wiki/更新履歴.md` に追記します。
+
 ## コマンド
 
 ### プレイヤー
@@ -95,7 +102,7 @@
 
 | ファイル | 内容 |
 |---|---|
-| `config.yml` | 通知の接頭辞、クールダウン、待機秒数、スロット数、Dynmap、ワープ演出の値段 |
+| `config.yml` | 通知の接頭辞、クールダウン、待機秒数、スロット数、Dynmap、ワープ演出の値段、Wiki の置き場所 |
 | `worlds.yml` | ワールドごとの設定（`/stp admin world` で編集） |
 | `books.yml` | 共有地点 |
 | `requests.yml` | 共有地点の登録申請 |
@@ -125,5 +132,6 @@
 | `book` | 共有テレポートの本（`TeleportBooks`）、編集ダイアログ（`Editor`）、登録申請（`Requests`）、共有テレポート台（`Stands`） |
 | `point` | 共有地点の紫の円（`PointCircles`）とクリックできる当たり判定（`PointMarkers`） |
 | `map` | Dynmap 連携（`DynmapBridge` など） |
+| `wiki` | PlugWiki 連携（`PlugWikiClient` は PlugWiki から取ったもの、ページを作る `WikiPages`） |
 | `world` | ワールドごとの設定（`WorldRules`）と奈落救済（`VoidRescue`） |
 | `util` | メッセージ、権限、引数の解析などの共通処理 |

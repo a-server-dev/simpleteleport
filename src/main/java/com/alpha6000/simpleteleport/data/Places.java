@@ -16,9 +16,16 @@ public final class Places {
     }
 
     private final DataStore store;
+    /** Told after the lobby or the event changed; the wiki page listens. */
+    private Runnable onChange = () -> {
+    };
 
     public Places(DataStore store) {
         this.store = store;
+    }
+
+    public void setOnChange(Runnable onChange) {
+        this.onChange = onChange;
     }
 
     private FileConfiguration data() {
@@ -42,6 +49,7 @@ public final class Places {
         Location lobby = Locations.tidy(location);
         data().set("lobby", lobby);
         store.save();
+        onChange.run();
         return lobby;
     }
 
@@ -76,12 +84,14 @@ public final class Places {
         data().set("event.location", tidy);
         data().set("event.until", lastDay.toString());
         store.save();
+        onChange.run();
         return new EventSpot(label, tidy, lastDay);
     }
 
     public void clearEvent() {
         data().set("event", null);
         store.save();
+        onChange.run();
     }
 
     /** "12月9日" */

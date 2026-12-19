@@ -89,6 +89,9 @@ public final class WorldRules implements Listener {
     private final Plugin plugin;
     private final File file;
     private YamlConfiguration data;
+    /** Told after worlds.yml changed (saved or reloaded); the wiki page listens. */
+    private Runnable onChange = () -> {
+    };
 
     public WorldRules(Plugin plugin) {
         this.plugin = plugin;
@@ -104,6 +107,24 @@ public final class WorldRules implements Listener {
             }
         }
         addLoadedWorlds();
+    }
+
+    public void setOnChange(Runnable onChange) {
+        this.onChange = onChange;
+    }
+
+    /** One world's rules, for showing elsewhere (the wiki). */
+    public record WorldStatus(String name, boolean loaded, boolean use, boolean register, boolean voidRescue) {
+    }
+
+    /** Every world with an entry or loaded, then the default for new worlds (name "default"). */
+    public List<WorldStatus> statuses() {
+        List<WorldStatus> list = new ArrayList<>();
+        for (String name : worldNames()) {
+            list.add(new WorldStatus(name, isLoaded(name), allowed(name, Rule.USE), allowed(name, Rule.REGISTER),
+                    allowed(name, Rule.VOID_RESCUE)));
+        }
+        return list;
     }
 
     /** Every loaded world gets its own entry (copied from the default), so it shows up in the editor. */
@@ -151,6 +172,7 @@ public final class WorldRules implements Listener {
         try {
             data = Yamls.load(file);
             addLoadedWorlds();
+            onChange.run();
             return true;
         } catch (IOException | InvalidConfigurationException exception) {
             plugin.getLogger().warning("worlds.yml の再読み込みに失敗しました: " + exception.getMessage());
@@ -237,6 +259,7 @@ public final class WorldRules implements Listener {
             change.accept(updated);
             updated.save(file);
             data = updated;
+            onChange.run();
             return true;
         } catch (Exception exception) {
             plugin.getLogger().warning("worlds.yml の保存に失敗しました: " + exception.getMessage());

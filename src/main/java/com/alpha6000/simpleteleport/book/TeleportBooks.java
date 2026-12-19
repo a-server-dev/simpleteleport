@@ -37,11 +37,18 @@ public final class TeleportBooks {
     private final File file;
     private YamlConfiguration data;
     private Editor editor;
+    /** Told after books.yml changed (saved or reloaded); the wiki page listens. */
+    private Runnable onChange = () -> {
+    };
 
     public TeleportBooks(Plugin plugin) {
         this.plugin = plugin;
         file = new File(plugin.getDataFolder(), "books.yml");
         data = YamlConfiguration.loadConfiguration(file);
+    }
+
+    public void setOnChange(Runnable onChange) {
+        this.onChange = onChange;
     }
 
     public void setEditor(Editor editor) {
@@ -56,6 +63,7 @@ public final class TeleportBooks {
     public boolean reload() {
         try {
             data = Yamls.load(file);
+            onChange.run();
             return true;
         } catch (IOException | InvalidConfigurationException exception) {
             plugin.getLogger().warning("books.yml の再読み込みに失敗しました: " + exception.getMessage());
@@ -374,6 +382,7 @@ public final class TeleportBooks {
             change.accept(updated);
             updated.save(file);
             data = updated;
+            onChange.run();
             return true;
         } catch (Exception exception) {
             plugin.getLogger().warning("共有地点の保存に失敗しました: " + exception.getMessage());
