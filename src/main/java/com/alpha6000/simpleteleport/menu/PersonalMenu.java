@@ -51,7 +51,7 @@ import java.util.UUID;
  *
  * <pre>
  * ▪ ▪ ▪ ▪ [頭] ▪ ▪ ▪ ▪
- * [スポーン] [ロビー] [共有] [イベント] [リスポーン]
+ * [スポーン] [ワールド] [共有] [イベント] [リスポーン]
  *
  * [1]   [2]   [3]   [4]   [5]
  *
@@ -62,7 +62,7 @@ public final class PersonalMenu implements Listener {
     private static final int SIZE = 54;
     private static final int HEAD = 4;
     private static final int SPAWN = 9;
-    private static final int LOBBY = 11;
+    private static final int WORLDS = 11;
     private static final int SHARED = 13;
     private static final int EVENT = 15;
     private static final int HOME = 17;
@@ -100,6 +100,7 @@ public final class PersonalMenu implements Listener {
     private final WorldRules worldRules;
     private final TeleportBooks books;
     private EffectShop effectShop;
+    private WorldTeleportMenu worldMenu;
 
     public PersonalMenu(Plugin plugin, Settings settings, PlayerSlots slots, Places places, Teleporter teleporter,
                         WorldRules worldRules, TeleportBooks books) {
@@ -110,6 +111,11 @@ public final class PersonalMenu implements Listener {
         this.teleporter = teleporter;
         this.worldRules = worldRules;
         this.books = books;
+    }
+
+    /** Set after construction: its back button opens this menu. */
+    public void setWorldMenu(WorldTeleportMenu worldMenu) {
+        this.worldMenu = worldMenu;
     }
 
     /** Set after construction: the shop's back button opens this menu. */
@@ -135,7 +141,7 @@ public final class PersonalMenu implements Listener {
         inventory.setItem(HEAD, headItem(viewer, ownerId, ownerName));
         inventory.setItem(SPAWN, spawnItem(viewer));
         inventory.setItem(HOME, homeItem(viewer, ownerId));
-        inventory.setItem(LOBBY, lobbyItem(viewer));
+        inventory.setItem(WORLDS, worldsItem());
         inventory.setItem(EVENT, eventItem(viewer));
         ItemStack shared = item(Material.WRITABLE_BOOK, Component.text("共有テレポート", NamedTextColor.LIGHT_PURPLE), List.of(
                 gray("運営が登録した共有地点の一覧"),
@@ -201,25 +207,17 @@ public final class PersonalMenu implements Listener {
         return item(Material.COMPASS, plain("初期スポーン", NamedTextColor.GREEN), lore);
     }
 
-    private ItemStack lobbyItem(Player viewer) {
-        boolean admin = Perms.isAdmin(viewer);
-        Location lobby = places.lobby();
-        if (lobby == null) {
-            List<Component> lore = new ArrayList<>(List.of(gray("運営が設定するとここから行けます")));
-            if (admin) {
-                lore.add(gray(""));
-                lore.add(hint("右クリック", "現在地をロビーに設定（OP）"));
-            }
-            return item(Material.GRAY_DYE, plain("ロビー（未設定）", NamedTextColor.GRAY), lore);
-        }
-        List<Component> lore = new ArrayList<>(describe(viewer, lobby));
-        lore.add(gray("どのワールドからでも使えます"));
-        lore.add(gray(""));
-        lore.add(hint(admin ? "左クリック" : "クリック", "テレポート"));
-        if (admin) {
-            lore.add(hint("右クリック", "現在地をロビーに設定（OP）"));
-        }
-        return item(Material.NETHER_STAR, plain("ロビー", NamedTextColor.GOLD), lore);
+    private static ItemStack worldsItem() {
+        return item(Material.ENDER_EYE, plain("ワールドテレポート", NamedTextColor.GOLD), List.of(
+                gray("運営が用意したワールドへ飛べます"),
+                gray("どのワールドからでも使えます"),
+                gray(""),
+                hint("左クリック", "そのワールドのスポーンへ"),
+                hint("右クリック", "遠くのランダムな場所へ"),
+                gray("  " + WorldTeleportMenu.RANDOM_WARNING_1),
+                gray("  " + WorldTeleportMenu.RANDOM_WARNING_2),
+                gray(""),
+                hint("クリック", "ワールドの一覧を開く")));
     }
 
     private ItemStack eventItem(Player viewer) {
@@ -400,16 +398,8 @@ public final class PersonalMenu implements Listener {
 
         if (index == CLOSE) {
             player.closeInventory();
-        } else if (index == LOBBY) {
-            if (right && Perms.isAdmin(player)) {
-                Location lobby = places.setLobby(player.getLocation());
-                Msg.ok(player, "ロビーを現在地に設定しました（" + lobby.getWorld().getName() + " x:" + lobby.getBlockX()
-                        + " y:" + lobby.getBlockY() + " z:" + lobby.getBlockZ() + "）。");
-                reopen(player, holder);
-            } else {
-                player.closeInventory();
-                teleporter.toLobby(player);
-            }
+        } else if (index == WORLDS && worldMenu != null) {
+            worldMenu.open(player);
         } else if (index == EVENT) {
             if (right && Perms.isAdmin(player)) {
                 openEventDialog(player, holder);

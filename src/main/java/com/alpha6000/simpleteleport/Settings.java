@@ -11,11 +11,32 @@ public final class Settings {
     private int cooldownSeconds;
     private int warmupSeconds;
     private int slotCount;
+    private int randomCooldownMinutes;
+    private int randomMinDistance;
+    private int randomMaxDistance;
 
     public void load(FileConfiguration config) {
         cooldownSeconds = Math.max(0, config.getInt("teleport.cooldown-seconds", 30));
         warmupSeconds = Math.max(0, config.getInt("teleport.warmup-seconds", 3));
         slotCount = Math.max(1, Math.min(MAX_TELEPORT_SLOTS, config.getInt("teleport.slot-count", MAX_TELEPORT_SLOTS)));
+        randomCooldownMinutes = Math.max(0, config.getInt("world-teleport.random-cooldown-minutes", 180));
+        randomMinDistance = Math.max(0, config.getInt("world-teleport.random-min-distance", 3000));
+        randomMaxDistance = Math.max(randomMinDistance + 1, config.getInt("world-teleport.random-max-distance", 6000));
+    }
+
+    /** Minutes a player waits between random world teleports; 0 for none. */
+    public int randomCooldownMinutes() {
+        return randomCooldownMinutes;
+    }
+
+    /** A random world teleport lands at least this far (blocks) from the world spawn. */
+    public int randomMinDistance() {
+        return randomMinDistance;
+    }
+
+    /** ...and at most this far, unless the world border is closer. */
+    public int randomMaxDistance() {
+        return randomMaxDistance;
     }
 
     /** Seconds after a personal teleport before the next one; 0 for none. */

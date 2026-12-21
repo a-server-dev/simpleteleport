@@ -1,6 +1,6 @@
-# /stp [tp | lobby | event | set | delete | list | effects | help]
+# /stp [tp | world | event | set | delete | list | effects | help]
 
-テレポートのメニューを開く。登録した地点・スポーン・ロビー・イベントへのテレポートや、地点の登録もできる。
+テレポートのメニューを開く。登録した地点・スポーン・ほかのワールド・イベントへのテレポートや、地点の登録もできる。
 
 ## 使い方
 

@@ -3,10 +3,12 @@ package com.alpha6000.simpleteleport.wiki;
 import com.alpha6000.simpleteleport.Settings;
 import com.alpha6000.simpleteleport.book.TeleportBooks;
 import com.alpha6000.simpleteleport.data.Places;
+import com.alpha6000.simpleteleport.data.WorldTeleports;
 import com.alpha6000.simpleteleport.effect.EffectCatalog;
 import com.alpha6000.simpleteleport.effect.EffectCategory;
 import com.alpha6000.simpleteleport.effect.Effects;
 import com.alpha6000.simpleteleport.effect.WarpEffect;
+import com.alpha6000.simpleteleport.menu.WorldTeleportMenu;
 import com.alpha6000.simpleteleport.world.WorldRules;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -24,19 +26,23 @@ import java.util.Set;
 import java.util.function.Supplier;
 
 /**
- * The live pages on PlugWiki: shared points, the lobby and event, the effect shop and the settings.
+ * The live pages on PlugWiki: shared points, the world teleports and event, the effect shop and the settings.
  * Each page is rebuilt when its data changes and sent only if its text is different from last time.
  */
 public final class WikiPages {
     /** Catches the event running out at midnight, which no command tells us about. */
     private static final long CHECK_TICKS = 20L * 60 * 10;
     private static final String POINTS = "共有テレポート地点";
+    private static final String PLACES = "ワールドテレポートとイベント";
+    /** The page this one replaced; removed once at start. */
+    private static final String OLD_PLACES = "ロビーとイベント";
 
     private final Plugin plugin;
     private final PlugWikiClient wiki;
     private final Settings settings;
     private final TeleportBooks books;
     private final Places places;
+    private final WorldTeleports worldTeleports;
     private final WorldRules worldRules;
     private final Effects effects;
     private final Map<String, Supplier<String>> pages = new LinkedHashMap<>();
@@ -49,16 +55,17 @@ public final class WikiPages {
     private BukkitTask timer;
 
     public WikiPages(Plugin plugin, PlugWikiClient wiki, Settings settings, TeleportBooks books, Places places,
-                     WorldRules worldRules, Effects effects) {
+                     WorldTeleports worldTeleports, WorldRules worldRules, Effects effects) {
         this.plugin = plugin;
         this.wiki = wiki;
         this.settings = settings;
         this.books = books;
         this.places = places;
+        this.worldTeleports = worldTeleports;
         this.worldRules = worldRules;
         this.effects = effects;
         pages.put(POINTS, this::pointsPage);
-        pages.put("ロビーとイベント", this::placesPage);
+        pages.put(PLACES, this::placesPage);
         pages.put("ワープ演出の品揃え", this::effectsPage);
         pages.put("設定値", this::settingsPage);
         parts.put("演出と値段", new Part("ワープ演出の種類ごとの品揃えと値段", this::effectTables));
@@ -71,6 +78,7 @@ public final class WikiPages {
     /** At enable: the explanation pages from the jar, then the live pages, then the periodic check. */
     public void start() {
         wiki.publishResources();
+        wiki.deletePage(OLD_PLACES);
         refreshSoon();
         timer = Bukkit.getScheduler().runTaskTimer(plugin, this::refresh, CHECK_TICKS, CHECK_TICKS);
     }
@@ -196,16 +204,30 @@ public final class WikiPages {
     }
 
     private String placesPage() {
-        StringBuilder md = new StringBuilder("# ロビーとイベント\n\n")
+        StringBuilder md = new StringBuilder("# ワールドテレポートとイベント\n\n")
                 .append("どちらも、どのワールドからでも飛べます（[[メニューの使い方>{{root}}/メニューの使い方]]）。\n\n");
-        md.append("## ロビー\n\n");
-        Location lobby = places.lobby();
-        if (lobby == null) {
-            md.append("今はロビーが設定されていません。\n\n");
+        md.append("## ワールドテレポート\n\n")
+                .append(":ender_eye: メニューのエンダーアイか `/stp world` で開きます。")
+                .append("行き先を **左クリック** でそのワールドのスポーン、**右クリック** でスポーンから遠く離れたランダムな地上へ飛びます。\n\n")
+                .append("**").append(WorldTeleportMenu.RANDOM_WARNING_1).append("。").append(WorldTeleportMenu.RANDOM_WARNING_2).append("。**");
+        int minutes = settings.randomCooldownMinutes();
+        if (minutes > 0) {
+            md.append("一度使うと、次に使えるのは ").append(WorldTeleports.formatWait(minutes * 60L)).append(" 後です。");
+        }
+        md.append("\n\n");
+        List<WorldTeleports.Entry> entries = worldTeleports.entries();
+        if (entries.isEmpty()) {
+            md.append("今は行き先が設定されていません。\n\n");
         } else {
-            md.append(":nether_star: メニューのネザースターか `/stp lobby` で飛べます。\n\n")
-                    .append("| ワールド | 座標 |\n|:--|:--|\n")
-                    .append("| ").append(cell(lobby.getWorld().getName())).append(" | ").append(coordinates(lobby)).append(" |\n\n");
+            md.append("| 行き先 | ワールド | スポーンの座標 |\n|:--|:--|:--|\n");
+            for (WorldTeleports.Entry entry : entries) {
+                org.bukkit.World world = entry.world();
+                md.append("| ").append(emoji(entry.icon())).append(cell(entry.name()))
+                        .append(" | ").append(cell(entry.worldName()))
+                        .append(" | ").append(world == null ? "（読み込まれていないワールド）" : coordinates(world.getSpawnLocation()))
+                        .append(" |\n");
+            }
+            md.append('\n');
         }
         md.append("## 開催中のイベント\n\n");
         Places.EventSpot event = places.activeEvent();
@@ -277,6 +299,9 @@ public final class WikiPages {
         int cooldown = settings.cooldownSeconds();
         md.append("| 次にテレポートできるまで | ").append(cooldown <= 0 ? "待たなくてよい" : cooldown + " 秒").append(" |\n")
                 .append("| 自分で登録できる地点の数 | ").append(settings.slotCount()).append(" か所 |\n")
+                .append("| ランダムテレポートを次に使えるまで | ")
+                .append(settings.randomCooldownMinutes() <= 0 ? "待たなくてよい" : WorldTeleports.formatWait(settings.randomCooldownMinutes() * 60L))
+                .append(" |\n")
                 .append("| ワープ演出を同時に付けられる数 | 種類ごとに ").append(effects.maxEquipped()).append(" 個 |\n");
         return md.toString();
     }
@@ -284,7 +309,7 @@ public final class WikiPages {
     private String worldTable() {
         StringBuilder md = new StringBuilder("## ワールドごとの設定\n\n")
                 .append("- **クイックテレポート**: `/stp` のメニューから自分の地点・スポーン・リスポーン地点へ飛べるか。")
-                .append("使えないワールドでも、共有テレポート・ロビー・イベントへは少し待てば飛べます\n")
+                .append("使えないワールドでも、共有テレポート・ワールドテレポート・イベントへは少し待てば飛べます\n")
                 .append("- **地点の登録**: そのワールドの場所を自分の地点に登録できるか\n")
                 .append("- **奈落で助ける**: 奈落に落ちた時、リスポーン地点へ戻してくれるか\n\n")
                 .append("| ワールド | クイックテレポート | 地点の登録 | 奈落で助ける |\n|:--|:-:|:-:|:-:|\n");

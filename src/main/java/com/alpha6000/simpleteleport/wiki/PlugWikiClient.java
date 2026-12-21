@@ -45,12 +45,41 @@ import java.util.logging.Level;
  * wiki.close();
  * </pre>
  *
- * PlugWiki: https://github.com/Eigorians/PlugWiki
+ * zip（リソースパックなど）を PlugWiki に配ってもらうこともできる（PlugWiki 1.2.3 から）。
+ * <pre>
+ * wiki.putDownload("pack.zip", packFile).thenAccept(d -&gt; {
+ *     if (d == null) return;                     // PlugWiki が無い → 自分で配る
+ *     packHash = HexFormat.of().parseHex(d.sha1());
+ * }).exceptionally(e -&gt; { ... 自分で配る ... ; return null; });
+ *
+ * // プレイヤーに送るたびに、その人用の一時的な URL を作る（3 回・30 分まで。PlugWiki 1.2.3 から）
+ * String url = wiki.downloadUrl("pack.zip", player.getUniqueId());
+ * if (url != null) player.setResourcePack(url, packHash);
+ *
+ * // その URL で落とされたら知らせてもらう（チャットのリンクからブラウザーで落とした人も分かる）
+ * wiki.onDownloaded(e -&gt; {
+ *     if (e.completed()) rememberVersion(e.player(), e.file(), e.sha1()); // 古い版を持っている人に、更新を教えるため
+ * });
+ * </pre>
+ *
+ * Wiki の /app/&lt;名前&gt;/ に、プラグインの画面を出すこともできる（PlugWiki 1.2.3 から。版 8 から）。
+ * <pre>
+ * wiki.registerApp("minkai", new PlugWikiClient.App() {
+ *     public PlugWikiClient.Response handle(PlugWikiClient.Request r) {
+ *         return PlugWikiClient.Response.html("&lt;p&gt;こんにちは " + (r.viewer() == null ? "" : r.viewer().name()));
+ *     }
+ *     public void onSocket(PlugWikiClient.Socket s) {   // 画面の new WebSocket("live")
+ *         s.onMessage(text -&gt; s.send("届きました: " + text));
+ *     }
+ * });
+ * </pre>
+ *
+ * PlugWiki: https://github.com/a-server-dev/PlugWiki
  */
 public final class PlugWikiClient implements AutoCloseable {
 
     /** このファイルの版。PlugWiki の /download/PlugWikiClient.java と比べて古ければ取り直す */
-    public static final String VERSION = "4";
+    public static final String VERSION = "8";
 
     private static final String API = "com.eastcompany.eastsub.plugWiki.api.PlugWikiApi";
     private static final String RESOURCE_DIR = "wiki/";
@@ -200,9 +229,388 @@ public final class PlugWikiClient implements AutoCloseable {
         return r instanceof String s ? s : null;
     }
 
-    /** onDisable で呼ぶ。送信待ちを最大 5 秒待ってから止める */
+    // ---- zip の配布（PlugWiki 1.2.3 から） ----
+
+    /**
+     * PlugWiki が配っている zip。
+     *
+     * @param server    送ったサーバーの ID（PlugWiki の config.yml の server-id）
+     * @param name      プラグイン名/ファイル名.zip
+     * @param url       署名の無い URL（既定ではこの URL では落とせない。プレイヤーには downloadUrl を渡す）
+     * @param sha1      SHA-1（16 進 40 文字）。リソースパックを送るときのハッシュに使う
+     * @param size      バイト数
+     * @param updatedAt 置いた日時
+     */
+    public record Download(String server, String name, String url, String sha1, long size, java.time.Instant updatedAt) {
+    }
+
+    /** PlugWiki があり、zip の配布に対応しているか（古い PlugWiki なら false） */
+    public boolean isDownloadAvailable() {
+        Object p = provider();
+        if (p == null) return false;
+        try {
+            p.getClass().getMethod("putDownload", String.class, Path.class);
+            return true;
+        } catch (NoSuchMethodException e) {
+            return false;
+        }
+    }
+
+    /**
+     * zip を PlugWiki に渡して配ってもらう。同じ名前なら入れ替える。
+     * PlugWiki の downloads/&lt;サーバー ID&gt;/&lt;プラグイン名&gt;/&lt;ファイル名&gt; に置かれ、/dl/ で配られる。
+     * ファイルを写す（中継モードならメインの Wiki へ送る）ので、裏のスレッドで行い、すぐ戻る。
+     * 渡したファイルは、終わるまで消したり書き換えたりしない。
+     *
+     * @param file ファイル名（例: "pack.zip"）。英数字と . _ - で、.zip で終わるもの。頭に自分のプラグイン名が付く
+     * @return 終わると {@link Download} になる。PlugWiki が無ければ null。
+     *         名前が悪い・zip でない・大きすぎるときは IllegalArgumentException、
+     *         PlugWiki が古い・メインの Wiki に届かないときは IllegalStateException で失敗する
+     */
+    public java.util.concurrent.CompletableFuture<Download> putDownload(String file, Path zip) {
+        String name = downloadName(file);
+        java.util.concurrent.CompletableFuture<Download> result = new java.util.concurrent.CompletableFuture<>();
+        if (worker.isShutdown()) {
+            result.completeExceptionally(new IllegalStateException("PlugWikiClient は閉じています"));
+            return result;
+        }
+        worker.execute(() -> {
+            try {
+                result.complete(toDownload(invoke("putDownload", new Class<?>[]{String.class, Path.class}, name, zip)));
+            } catch (RuntimeException e) {
+                result.completeExceptionally(e);
+            }
+        });
+        return result;
+    }
+
+    /**
+     * プレイヤーに渡す、一時的なダウンロードの URL（3 回まで、30 分の間だけ落とせる）。
+     * PlugWiki は既定で、この URL でしか zip を配らない（URL を知っているだけの人には配らない）。
+     * プレイヤーに送るたびに作る。通信しないので、メインスレッドから呼んでよい。
+     *
+     * @return URL。PlugWiki が無い・古いときは null（自分で配る）
+     */
+    public String downloadUrl(String file) {
+        return downloadUrl(file, 3, java.time.Duration.ofMinutes(30));
+    }
+
+    /**
+     * [player] 用の一時的な URL（3 回まで、30 分の間）。その人がこの URL で落とすと {@link #onDownloaded} に届く
+     * （チャットにリンクを出して、ブラウザーで落としてもらうときにも使える）。
+     *
+     * @return URL。PlugWiki が無い・古いときは null（自分で配る）
+     */
+    public String downloadUrl(String file, java.util.UUID player) {
+        return downloadUrl(file, 3, java.time.Duration.ofMinutes(30), player);
+    }
+
+    /** {@link #downloadUrl(String, java.util.UUID)} の回数と期限を決める版 */
+    public String downloadUrl(String file, int maxUses, java.time.Duration validFor, java.util.UUID player) {
+        String name = downloadName(file);
+        try {
+            Object r = invoke("downloadUrl", new Class<?>[]{String.class, int.class, java.time.Duration.class, java.util.UUID.class},
+                    name, maxUses, validFor, player);
+            return r instanceof String s ? s : null;
+        } catch (IllegalStateException e) {
+            if (e.getCause() instanceof NoSuchMethodException) return null; // PlugWiki が古い
+            throw e;
+        }
+    }
+
+    /**
+     * プレイヤー用の URL（{@link #downloadUrl(String, java.util.UUID)}）で、このプラグインの zip が落とされた。
+     *
+     * @param player    URL を出したプレイヤー（使ったのが本人とは限らない）
+     * @param file      ファイル名（例: "pack.zip"）
+     * @param sha1      落とした版の SHA-1（パックを入れ替えたあと、古い版を持っている人を見分ける）
+     * @param completed 最後まで送れたか（false なら途中で切れた）
+     * @param bytes     送ったバイト数
+     * @param at        送り終えた（切れた）日時
+     */
+    public record DownloadUsed(java.util.UUID player, String file, String sha1, boolean completed, long bytes, java.time.Instant at) {
+    }
+
+    private final List<java.util.function.Consumer<Object>> downloadListeners = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    /**
+     * プレイヤー用の URL で、このプラグインの zip が落とされたら [listener] を呼ぶ。
+     * PlugWiki のスレッドから呼ぶので、プレイヤーに何かするときはメインスレッドに移す。
+     * メインの Wiki が別のサーバーなら、数秒遅れて届く。同じ知らせが 2 回届くこともある（中継のサーバーを起動し直した直後など）。
+     *
+     * @return 受け取れるようになったら true。PlugWiki が無い・古いときは false
+     */
+    public boolean onDownloaded(java.util.function.Consumer<DownloadUsed> listener) {
+        String prefix = plugin.getName() + "/";
+        java.util.function.Consumer<Object> raw = event -> {
+            try {
+                Class<?> c = event.getClass();
+                String name = (String) c.getMethod("getName").invoke(event);
+                if (!name.startsWith(prefix)) return;
+                listener.accept(new DownloadUsed(
+                        (java.util.UUID) c.getMethod("getPlayer").invoke(event),
+                        name.substring(prefix.length()),
+                        (String) c.getMethod("getSha1").invoke(event),
+                        (Boolean) c.getMethod("getCompleted").invoke(event),
+                        ((Number) c.getMethod("getBytes").invoke(event)).longValue(),
+                        (java.time.Instant) c.getMethod("getAt").invoke(event)));
+            } catch (ReflectiveOperationException | ClassCastException e) {
+                plugin.getLogger().log(Level.WARNING, "[PlugWiki] ダウンロードの知らせを読めません（PlugWiki と版が合っていない可能性があります）", e);
+            }
+        };
+        try {
+            if (provider() == null) return false;
+            invoke("addDownloadListener", new Class<?>[]{java.util.function.Consumer.class}, raw);
+            downloadListeners.add(raw);
+            return true;
+        } catch (IllegalStateException e) {
+            if (e.getCause() instanceof NoSuchMethodException) return false; // PlugWiki が古い
+            throw e;
+        }
+    }
+
+    /**
+     * @param maxUses  落とせる回数（1〜100）。マイクラは失敗すると取り直すことがあるので、2〜3 がよい
+     * @param validFor 期限（1 秒〜1 日）
+     * @return URL。PlugWiki が無い・古いときは null（自分で配る）
+     */
+    public String downloadUrl(String file, int maxUses, java.time.Duration validFor) {
+        String name = downloadName(file);
+        try {
+            Object r = invoke("downloadUrl", new Class<?>[]{String.class, int.class, java.time.Duration.class}, name, maxUses, validFor);
+            return r instanceof String s ? s : null;
+        } catch (IllegalStateException e) {
+            if (e.getCause() instanceof NoSuchMethodException) return null; // PlugWiki が古い
+            throw e;
+        }
+    }
+
+    /**
+     * このサーバーが配っている zip。無い・PlugWiki が無いときは null。
+     * 中継モードではネットワーク越しなので、メインスレッドで呼ばない
+     */
+    public Download getDownload(String file) {
+        return toDownload(invoke("getDownload", new Class<?>[]{String.class}, downloadName(file)));
+    }
+
+    /** 配布をやめて消す（裏で行う。前に頼んだ putDownload が終わってから消す） */
+    public void deleteDownload(String file) {
+        String name = downloadName(file);
+        submit(() -> invoke("deleteDownload", new Class<?>[]{String.class}, name));
+    }
+
+    /** "pack.zip" → "プラグイン名/pack.zip" */
+    private String downloadName(String file) {
+        String f = trimSlashes(file);
+        if (f.isEmpty() || f.contains("/")) throw new IllegalArgumentException("ファイル名だけを指定してください（例: \"pack.zip\"）: " + file);
+        return plugin.getName() + "/" + f;
+    }
+
+    /** PlugWiki の DownloadInfo を、クラスを参照せずに読む */
+    private static Download toDownload(Object info) {
+        if (info == null) return null;
+        try {
+            Class<?> c = info.getClass();
+            return new Download(
+                    (String) c.getMethod("getServer").invoke(info),
+                    (String) c.getMethod("getName").invoke(info),
+                    (String) c.getMethod("getUrl").invoke(info),
+                    (String) c.getMethod("getSha1").invoke(info),
+                    ((Number) c.getMethod("getSize").invoke(info)).longValue(),
+                    (java.time.Instant) c.getMethod("getUpdatedAt").invoke(info));
+        } catch (ReflectiveOperationException | ClassCastException e) {
+            throw new IllegalStateException("PlugWiki の DownloadInfo を読めません（PlugWiki と版が合っていない可能性があります）", e);
+        }
+    }
+
+    // ---- 画面（Wiki の /app/<名前>/ に、プラグインの画面を出す。PlugWiki 1.2.3 から） ----
+
+    /** 画面を見ている人（ゲームの /wiki edit のリンクを開いたブラウザーだけ）。admin は plugwiki.admin を持っているか */
+    public record Viewer(String name, java.util.UUID uuid, boolean admin) {}
+
+    /** 画面へのアクセス。path は /app/名前 より後ろ（"/" で始まる）。viewer は分からなければ null */
+    public record Request(String method, String path, String query, java.util.Map<String, String> headers, byte[] body, Viewer viewer) {
+        public String bodyText() {
+            return new String(body, StandardCharsets.UTF_8);
+        }
+
+        /** ?a=1&amp;b=2 と、フォームの中身（a=1&amp;b=2） */
+        public java.util.Map<String, String> params() {
+            java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+            String type = headers.getOrDefault("content-type", "");
+            for (String s : type.startsWith("application/x-www-form-urlencoded") ? new String[]{query, bodyText()} : new String[]{query}) {
+                for (String pair : s.split("&")) {
+                    if (pair.isEmpty()) continue;
+                    int i = pair.indexOf('=');
+                    out.put(java.net.URLDecoder.decode(i < 0 ? pair : pair.substring(0, i), StandardCharsets.UTF_8),
+                            i < 0 ? "" : java.net.URLDecoder.decode(pair.substring(i + 1), StandardCharsets.UTF_8));
+                }
+            }
+            return out;
+        }
+    }
+
+    /** 画面の答え */
+    public record Response(int status, String contentType, byte[] body, java.util.Map<String, String> headers) {
+        public static Response html(String s) { return new Response(200, "text/html; charset=utf-8", s.getBytes(StandardCharsets.UTF_8), java.util.Map.of()); }
+        public static Response text(String s) { return new Response(200, "text/plain; charset=utf-8", s.getBytes(StandardCharsets.UTF_8), java.util.Map.of()); }
+        public static Response json(String s) { return new Response(200, "application/json; charset=utf-8", s.getBytes(StandardCharsets.UTF_8), java.util.Map.of()); }
+        public static Response css(String s) { return new Response(200, "text/css; charset=utf-8", s.getBytes(StandardCharsets.UTF_8), java.util.Map.of()); }
+        public static Response js(String s) { return new Response(200, "text/javascript; charset=utf-8", s.getBytes(StandardCharsets.UTF_8), java.util.Map.of()); }
+        public static Response bytes(String contentType, byte[] data) { return new Response(200, contentType, data, java.util.Map.of()); }
+        public static Response notFound() { return new Response(404, "text/plain; charset=utf-8", "見つかりません".getBytes(StandardCharsets.UTF_8), java.util.Map.of()); }
+    }
+
+    /** 画面の JavaScript とつないだ WebSocket（文字だけ） */
+    public interface Socket {
+        String path();
+        String query();
+        Viewer viewer();
+        boolean isOpen();
+        /** どのスレッドから呼んでもよい */
+        void send(String text);
+        void close();
+        /** 届いた順に 1 つずつ、PlugWiki のスレッドで呼ぶ */
+        void onMessage(java.util.function.Consumer<String> listener);
+        void onClose(Runnable listener);
+    }
+
+    /**
+     * プラグインの画面。handle と onSocket は PlugWiki のスレッドから呼ぶ（プレイヤーに触るときはメインスレッドへ）。
+     * 画面の中の URL は相対パス（"api/save"、"./style.css"、new WebSocket("live") の形）で書く。
+     * "/" で始めると、見ている人（viewer）が分からなくなる。
+     */
+    public interface App {
+        Response handle(Request request);
+
+        /** 画面の JavaScript が WebSocket をつないできた。受け付けないなら閉じる（既定） */
+        default void onSocket(Socket socket) {
+            socket.close();
+        }
+    }
+
+    private final java.util.Set<String> apps = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * Wiki の /app/&lt;name&gt;/ に画面を出す（PlugWiki 1.2.3 から）。Wiki のページには #app(name) と書くと埋め込める。
+     * 中継モードのサーバーでも、ポートを開けずに出せる。name は英数字と _ - だけ。プラグイン名を使うとぶつからない。
+     * @return 出せたら true。PlugWiki が無い・古いときは false
+     */
+    public boolean registerApp(String name, App app) {
+        Object provider = provider();
+        if (provider == null) return false;
+        try {
+            ClassLoader cl = provider.getClass().getClassLoader();
+            Class<?> appType = Class.forName("com.eastcompany.eastsub.plugWiki.api.WikiApp", false, cl);
+            Class<?> resType = Class.forName("com.eastcompany.eastsub.plugWiki.api.AppResponse", false, cl);
+            java.lang.reflect.Constructor<?> res = resType.getConstructor(int.class, String.class, byte[].class, java.util.Map.class);
+            Object proxy = java.lang.reflect.Proxy.newProxyInstance(cl, new Class<?>[]{appType}, (self, m, args) -> switch (m.getName()) {
+                case "handle" -> {
+                    Response r = app.handle(toRequest(args[0]));
+                    if (r == null) r = Response.notFound();
+                    yield res.newInstance(r.status(), r.contentType(), r.body(), r.headers() == null ? java.util.Map.of() : r.headers());
+                }
+                case "onSocket" -> {
+                    app.onSocket(toSocket(args[0]));
+                    yield null;
+                }
+                case "hashCode" -> System.identityHashCode(self);
+                case "equals" -> self == args[0];
+                case "toString" -> plugin.getName() + " の画面 " + name;
+                default -> null;
+            });
+            invoke("registerApp", new Class<?>[]{String.class, appType}, name, proxy);
+            apps.add(name);
+            return true;
+        } catch (ClassNotFoundException | NoSuchMethodException e) {
+            plugin.getLogger().warning("[PlugWiki] PlugWiki が古いので、画面を出せません（PlugWiki 1.2.3 から）");
+            return false;
+        } catch (IllegalStateException e) {
+            plugin.getLogger().warning("[PlugWiki] 画面を出せません: " + e.getMessage());
+            return false;
+        }
+    }
+
+    /** registerApp した画面をやめる */
+    public void unregisterApp(String name) {
+        apps.remove(name);
+        try {
+            invoke("unregisterApp", new Class<?>[]{String.class}, name);
+        } catch (RuntimeException ignored) {
+            // PlugWiki が先に止まっていても構わない
+        }
+    }
+
+    /** 画面の URL（PlugWiki が無い・古いときは null） */
+    public String appUrl(String name) {
+        try {
+            Object r = invoke("appUrl", new Class<?>[]{String.class}, name);
+            return r instanceof String s ? s : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static Object call(Object target, String method) throws ReflectiveOperationException {
+        return target.getClass().getMethod(method).invoke(target);
+    }
+
+    private static Viewer toViewer(Object v) throws ReflectiveOperationException {
+        if (v == null) return null;
+        return new Viewer((String) call(v, "getName"), (java.util.UUID) call(v, "getUuid"), (Boolean) call(v, "getAdmin"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Request toRequest(Object r) throws ReflectiveOperationException {
+        return new Request((String) call(r, "getMethod"), (String) call(r, "getPath"), (String) call(r, "getQuery"),
+                (java.util.Map<String, String>) call(r, "getHeaders"), (byte[]) call(r, "getBody"), toViewer(call(r, "getViewer")));
+    }
+
+    private static Socket toSocket(Object s) throws ReflectiveOperationException {
+        Class<?> c = s.getClass();
+        Method send = c.getMethod("send", String.class);
+        Method close = c.getMethod("close");
+        Method isOpen = c.getMethod("isOpen");
+        Method onMessage = c.getMethod("onMessage", java.util.function.Consumer.class);
+        Method onClose = c.getMethod("onClose", Runnable.class);
+        String path = (String) call(s, "getPath");
+        String query = (String) call(s, "getQuery");
+        Viewer viewer = toViewer(call(s, "getViewer"));
+        return new Socket() {
+            private Object run(Method m, Object... args) {
+                try {
+                    return m.invoke(s, args);
+                } catch (InvocationTargetException e) {
+                    if (e.getCause() instanceof RuntimeException re) throw re;
+                    throw new IllegalStateException(e.getCause());
+                } catch (IllegalAccessException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+
+            @Override public String path() { return path; }
+            @Override public String query() { return query; }
+            @Override public Viewer viewer() { return viewer; }
+            @Override public boolean isOpen() { return (Boolean) run(isOpen); }
+            @Override public void send(String text) { run(send, text); }
+            @Override public void close() { run(close); }
+            @Override public void onMessage(java.util.function.Consumer<String> listener) { run(onMessage, listener); }
+            @Override public void onClose(Runnable listener) { run(onClose, listener); }
+        };
+    }
+
+    /** onDisable で呼ぶ。送信待ちを最大 5 秒待ってから止める（出した画面もやめる） */
     @Override
     public void close() {
+        for (String name : java.util.List.copyOf(apps)) unregisterApp(name);
+        for (java.util.function.Consumer<Object> l : downloadListeners) {
+            try {
+                invoke("removeDownloadListener", new Class<?>[]{java.util.function.Consumer.class}, l);
+            } catch (RuntimeException ignored) {
+                // PlugWiki が先に止まっていても構わない
+            }
+        }
+        downloadListeners.clear();
         worker.shutdown();
         try {
             worker.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);

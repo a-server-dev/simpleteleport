@@ -7,7 +7,7 @@ import org.bukkit.configuration.file.FileConfiguration;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 
-/** The lobby and the event location, both set by admins and open to everyone. */
+/** The event location, set by admins and open to everyone. */
 public final class Places {
     public static final int MAX_EVENT_DAYS = 60;
 
@@ -16,7 +16,7 @@ public final class Places {
     }
 
     private final DataStore store;
-    /** Told after the lobby or the event changed; the wiki page listens. */
+    /** Told after the event changed; the wiki page listens. */
     private Runnable onChange = () -> {
     };
 
@@ -30,27 +30,6 @@ public final class Places {
 
     private FileConfiguration data() {
         return store.config();
-    }
-
-    // ---- Lobby
-
-    /** The lobby set with /stp admin lobby, or null if unset or its world is not loaded. */
-    public Location lobby() {
-        try {
-            Location lobby = data().getLocation("lobby");
-            return lobby != null && lobby.getWorld() != null ? lobby : null;
-        } catch (IllegalArgumentException exception) {
-            return null;
-        }
-    }
-
-    /** Sets the lobby (block centre, facing tidied) and returns where it ended up. */
-    public Location setLobby(Location location) {
-        Location lobby = Locations.tidy(location);
-        data().set("lobby", lobby);
-        store.save();
-        onChange.run();
-        return lobby;
     }
 
     // ---- Event location: open until the end of its last day

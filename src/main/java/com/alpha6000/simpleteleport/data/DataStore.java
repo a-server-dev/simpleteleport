@@ -9,7 +9,7 @@ import org.bukkit.plugin.Plugin;
 import java.io.File;
 import java.io.IOException;
 
-/** data.yml: player slots and names, the lobby and the event location. */
+/** data.yml: player slots and names, the world teleports and random cooldowns, and the event location. */
 public final class DataStore {
     private final Plugin plugin;
     private final File file;

@@ -10,7 +10,7 @@ public final class Perms {
     private Perms() {
     }
 
-    /** OPs and holders of simpleteleport.admin may set points, the lobby and events, and edit world rules. */
+    /** OPs and holders of simpleteleport.admin may set points, world teleports and events, and edit world rules. */
     public static boolean isAdmin(CommandSender sender) {
         return sender.isOp() || sender.hasPermission(ADMIN);
     }

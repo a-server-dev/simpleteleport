@@ -11,6 +11,7 @@ import com.alpha6000.simpleteleport.command.StpCommand;
 import com.alpha6000.simpleteleport.data.DataStore;
 import com.alpha6000.simpleteleport.data.Places;
 import com.alpha6000.simpleteleport.data.PlayerEffects;
+import com.alpha6000.simpleteleport.data.WorldTeleports;
 import com.alpha6000.simpleteleport.effect.EffectCatalog;
 import com.alpha6000.simpleteleport.effect.Effects;
 import com.alpha6000.simpleteleport.effect.VaultWallet;
@@ -20,6 +21,7 @@ import com.alpha6000.simpleteleport.map.DynmapBridge;
 import com.alpha6000.simpleteleport.map.MapIcons;
 import com.alpha6000.simpleteleport.menu.EffectShop;
 import com.alpha6000.simpleteleport.menu.PersonalMenu;
+import com.alpha6000.simpleteleport.menu.WorldTeleportMenu;
 import com.alpha6000.simpleteleport.point.PointCircles;
 import com.alpha6000.simpleteleport.point.PointMarkers;
 import com.alpha6000.simpleteleport.teleport.Teleporter;
@@ -57,6 +59,7 @@ public final class Simpleteleport extends JavaPlugin {
         dataStore = new DataStore(this);
         slots = new PlayerSlots(this, dataStore);
         Places places = new Places(dataStore);
+        WorldTeleports worldTeleports = new WorldTeleports(dataStore);
         worldRules = new WorldRules(this);
         // Checked here so VaultWallet (which needs Vault's classes) is only loaded when Vault is installed.
         Wallet wallet = getServer().getPluginManager().getPlugin("Vault") != null ? new VaultWallet() : Wallet.NONE;
@@ -81,8 +84,11 @@ public final class Simpleteleport extends JavaPlugin {
         EffectShop effectShop = new EffectShop(this, effects,
                 player -> menu.open(player, player.getUniqueId(), player.getName(), false));
         menu.setEffectShop(effectShop);
+        WorldTeleportMenu worldMenu = new WorldTeleportMenu(this, settings, worldTeleports, teleporter,
+                player -> menu.open(player, player.getUniqueId(), player.getName(), false));
+        menu.setWorldMenu(worldMenu);
         AdminCommand admin = new AdminCommand(this, slots, places, worldRules, books, stands, menu);
-        StpCommand stp = new StpCommand(settings, slots, teleporter, worldRules, books, menu, effectShop, admin);
+        StpCommand stp = new StpCommand(settings, slots, teleporter, worldRules, books, menu, effectShop, worldMenu, admin);
         PluginCommand command = getCommand("stp");
         if (command != null) {
             command.setExecutor(stp);
@@ -91,14 +97,15 @@ public final class Simpleteleport extends JavaPlugin {
 
         // PlugWiki: does nothing when PlugWiki is not installed.
         PlugWikiClient wiki = new PlugWikiClient(this, getConfig().getString("wiki-root", "SimpleTeleport"));
-        wikiPages = new WikiPages(this, wiki, settings, books, places, worldRules, effects);
+        wikiPages = new WikiPages(this, wiki, settings, books, places, worldTeleports, worldRules, effects);
         books.setOnChange(wikiPages::refreshSoon);
         places.setOnChange(wikiPages::refreshSoon);
+        worldTeleports.setOnChange(wikiPages::refreshSoon);
         worldRules.setOnChange(wikiPages::refreshSoon);
         wikiPages.start();
 
         register(worldRules, teleporter, new VoidRescue(worldRules, teleporter), slots, requests,
-                stands, pointMarkers, menu, effectShop, new LegacyItems(this));
+                stands, pointMarkers, menu, worldMenu, effectShop, new LegacyItems(this));
     }
 
     private void register(Listener... listeners) {

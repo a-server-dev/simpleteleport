@@ -7,12 +7,10 @@ import com.alpha6000.simpleteleport.data.Places;
 import com.alpha6000.simpleteleport.data.PlayerSlots;
 import com.alpha6000.simpleteleport.menu.PersonalMenu;
 import com.alpha6000.simpleteleport.util.Args;
-import com.alpha6000.simpleteleport.util.Locations;
 import com.alpha6000.simpleteleport.util.Msg;
 import com.alpha6000.simpleteleport.util.Perms;
 import com.alpha6000.simpleteleport.world.WorldRules;
 import org.bukkit.ChatColor;
-import org.bukkit.Location;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
@@ -54,7 +52,6 @@ public final class AdminCommand {
             case "point" -> books.point(sender, args);
             case "book" -> books.book(sender, args);
             case "stand" -> stands.give(sender);
-            case "lobby" -> setLobby(sender);
             case "event" -> event(sender, args);
             case "player" -> openPlayerMenu(sender, args);
             case "world" -> worldRules.command(sender, args);
@@ -65,7 +62,7 @@ public final class AdminCommand {
     List<String> complete(String[] args) {
         if (args.length == 2) {
             // "world" takes no arguments to complete: its subcommands are kept for typing but hidden.
-            return Args.matching(List.of("point", "book", "stand", "lobby", "event", "player", "world", "reload"), args[1]);
+            return Args.matching(List.of("point", "book", "stand", "event", "player", "world", "reload"), args[1]);
         }
         String target = args[1].toLowerCase(Locale.ROOT);
         String last = args[args.length - 1];
@@ -107,7 +104,7 @@ public final class AdminCommand {
         line(sender, "/stp admin point list [グループ]", "共有地点の一覧");
         line(sender, "/stp admin book [グループ]", "テレポート本をもらう（省略で全グループの目次付き）");
         line(sender, "/stp admin stand", "置くと全グループの行き先一覧になる書見台をもらう");
-        line(sender, "/stp admin lobby", "現在地をロビーに設定する");
+        line(sender, "/stp world", "ワールドテレポートの行き先はその画面で追加・編集（OP）");
         line(sender, "/stp admin event <日数> [名前]", "現在地をイベント地にする（今日から日数分）");
         line(sender, "/stp admin event end", "イベント地を終了する");
         line(sender, "/stp admin player <プレイヤー名>", "そのプレイヤーのGUIを開く");
@@ -147,15 +144,6 @@ public final class AdminCommand {
         String targetName = slots.storedPlayerName(targetId, args[2]);
         menu.open(admin, targetId, targetName, true);
         Msg.info(admin, targetName + " のGUIを開きました。");
-    }
-
-    private void setLobby(CommandSender sender) {
-        if (!(sender instanceof Player player)) {
-            Msg.error(sender, "このコマンドはプレイヤーのみ使用できます。");
-            return;
-        }
-        Location lobby = places.setLobby(player.getLocation());
-        Msg.ok(player, "ロビーを現在地に設定しました（" + Locations.format(lobby) + "）。");
     }
 
     /** /stp admin event <日数> [名前] | /stp admin event end */

@@ -27,7 +27,7 @@ import java.util.UUID;
 
 /**
  * Every teleport goes through here. Personal ones count down and set a cooldown; shared ones (points,
- * lobby, event) are instant where /stp is allowed and count down elsewhere.
+ * world teleports, event) are instant where /stp is allowed and count down elsewhere.
  */
 public final class Teleporter implements Listener {
     /** Countdown for a shared teleport started in a world where /stp is not allowed. */
@@ -77,15 +77,6 @@ public final class Teleporter implements Listener {
         request(player, respawnLocation, "リスポーン地点");
     }
 
-    /** Same rules as the shared teleport: works anywhere, counts down where /stp is not allowed. */
-    public void toLobby(Player player) {
-        Location lobby = places.lobby();
-        if (lobby == null) {
-            Msg.bar(player, NamedTextColor.RED, "ロビーが設定されていません");
-            return;
-        }
-        shared(player, lobby, "ロビー");
-    }
 
     /** Same rules as the shared teleport: works anywhere, counts down where /stp is not allowed. */
     public void toEvent(Player player) {
@@ -106,22 +97,36 @@ public final class Teleporter implements Listener {
         }
         Location target = destination.clone();
         if (settings.warmupSeconds() <= 0) {
-            perform(player, target, label, true, effects.forPlayer(player));
+            perform(player, target, label, true, effects.forPlayer(player), null);
             return;
         }
-        startWarmup(player, target, label, settings.warmupSeconds(), true);
+        startWarmup(player, target, label, settings.warmupSeconds(), true, null);
     }
 
     /** Shared points: instant where /stp is allowed, otherwise a fixed countdown (no cooldown either way). */
     public void shared(Player player, Location destination, String label) {
+        shared(player, destination, label, null);
+    }
+
+    /** As {@link #shared(Player, Location, String)}, running {@code arrived} once the player has moved. */
+    public void shared(Player player, Location destination, String label, Runnable arrived) {
         if (worldRules.canUse(player.getWorld())) {
-            immediately(player, destination, label);
+            if (!checkDestination(player, destination)) {
+                return;
+            }
+            cancelPending(player, null);
+            perform(player, destination, label, false, effects.forPlayer(player), arrived);
             return;
         }
         if (!checkDestination(player, destination) || isWaiting(player)) {
             return;
         }
-        startWarmup(player, destination.clone(), label, SHARED_WARMUP_SECONDS, false);
+        startWarmup(player, destination.clone(), label, SHARED_WARMUP_SECONDS, false, arrived);
+    }
+
+    /** True while the player is counting down to a teleport. */
+    public boolean isPending(Player player) {
+        return pendingTeleports.containsKey(player.getUniqueId());
     }
 
     /** Now, with no countdown or cooldown (editors jumping to a point, the void rescue). */
@@ -131,7 +136,7 @@ public final class Teleporter implements Listener {
         }
         // Prevent an earlier personal teleport from firing after the instant move.
         cancelPending(player, null);
-        perform(player, destination, label, false, effects.forPlayer(player));
+        perform(player, destination, label, false, effects.forPlayer(player), null);
     }
 
     private static boolean checkDestination(Player player, Location destination) {
@@ -161,7 +166,8 @@ public final class Teleporter implements Listener {
 
     // ---- Countdown
 
-    private void startWarmup(Player player, Location target, String label, int warmupSeconds, boolean applyCooldown) {
+    private void startWarmup(Player player, Location target, String label, int warmupSeconds, boolean applyCooldown,
+                             Runnable arrived) {
         Msg.bar(player, NamedTextColor.YELLOW, "スニーク2回でキャンセル（ダメージでもキャンセル）");
         int totalTicks = warmupSeconds * 20;
         EffectSet worn = effects.forPlayer(player);
@@ -179,7 +185,7 @@ public final class Teleporter implements Listener {
                 PendingTeleport done = pendingTeleports.remove(player.getUniqueId());
                 if (done != null) {
                     done.cancel();
-                    perform(player, target, label, applyCooldown, worn);
+                    perform(player, target, label, applyCooldown, worn, arrived);
                 }
                 return;
             }
@@ -194,7 +200,8 @@ public final class Teleporter implements Listener {
         pendingTeleports.put(player.getUniqueId(), pending);
     }
 
-    private void perform(Player player, Location destination, String label, boolean applyCooldown, EffectSet worn) {
+    private void perform(Player player, Location destination, String label, boolean applyCooldown, EffectSet worn,
+                         Runnable arrived) {
         if (!player.isOnline()) {
             return;
         }
@@ -209,6 +216,9 @@ public final class Teleporter implements Listener {
             cooldownUntil.put(player.getUniqueId(), System.currentTimeMillis() + settings.cooldownSeconds() * 1000L);
         }
         Msg.bar(player, NamedTextColor.GREEN, label + " へテレポートしました");
+        if (arrived != null) {
+            arrived.run();
+        }
     }
 
     /** Message null: stop quietly (no notice, no cancel effect). */

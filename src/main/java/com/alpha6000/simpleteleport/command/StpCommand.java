@@ -5,6 +5,7 @@ import com.alpha6000.simpleteleport.book.TeleportBooks;
 import com.alpha6000.simpleteleport.data.PlayerSlots;
 import com.alpha6000.simpleteleport.menu.EffectShop;
 import com.alpha6000.simpleteleport.menu.PersonalMenu;
+import com.alpha6000.simpleteleport.menu.WorldTeleportMenu;
 import com.alpha6000.simpleteleport.teleport.Teleporter;
 import com.alpha6000.simpleteleport.util.Args;
 import com.alpha6000.simpleteleport.util.Locations;
@@ -33,10 +34,12 @@ public final class StpCommand implements CommandExecutor, TabCompleter {
     private final TeleportBooks books;
     private final PersonalMenu menu;
     private final EffectShop effectShop;
+    private final WorldTeleportMenu worldMenu;
     private final AdminCommand admin;
 
     public StpCommand(Settings settings, PlayerSlots slots, Teleporter teleporter, WorldRules worldRules,
-                      TeleportBooks books, PersonalMenu menu, EffectShop effectShop, AdminCommand admin) {
+                      TeleportBooks books, PersonalMenu menu, EffectShop effectShop, WorldTeleportMenu worldMenu,
+                      AdminCommand admin) {
         this.settings = settings;
         this.slots = slots;
         this.teleporter = teleporter;
@@ -44,6 +47,7 @@ public final class StpCommand implements CommandExecutor, TabCompleter {
         this.books = books;
         this.menu = menu;
         this.effectShop = effectShop;
+        this.worldMenu = worldMenu;
         this.admin = admin;
     }
 
@@ -70,9 +74,9 @@ public final class StpCommand implements CommandExecutor, TabCompleter {
             return books.teleport(player, args, teleporter::shared);
         }
 
-        // Like the shared teleport, the lobby and event work from every world.
-        if (sub.equals("lobby")) {
-            teleporter.toLobby(player);
+        // Like the shared teleport, the world teleport and event work from every world.
+        if (sub.equals("world") || sub.equals("worlds")) {
+            worldMenu.open(player);
             return true;
         }
         if (sub.equals("event")) {
@@ -112,7 +116,7 @@ public final class StpCommand implements CommandExecutor, TabCompleter {
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         String sub = args[0].toLowerCase(Locale.ROOT);
         if (args.length == 1) {
-            List<String> suggestions = new ArrayList<>(List.of("help", "tp", "lobby", "event", "effects", "set", "delete", "list"));
+            List<String> suggestions = new ArrayList<>(List.of("help", "tp", "world", "event", "effects", "set", "delete", "list"));
             if (Perms.isAdmin(sender)) {
                 suggestions.add("admin");
             }
@@ -147,7 +151,7 @@ public final class StpCommand implements CommandExecutor, TabCompleter {
         sender.sendMessage(ChatColor.AQUA + "==== Simple Teleport ====");
         helpLine(sender, ChatColor.YELLOW, "/stp", "テレポートGUIを開く");
         helpLine(sender, ChatColor.YELLOW, "/stp tp <" + range + "|home|spawn>", "テレポートする（/stp 1 などの省略形も可）");
-        helpLine(sender, ChatColor.YELLOW, "/stp lobby", "ロビーへテレポートする（どのワールドからでも）");
+        helpLine(sender, ChatColor.YELLOW, "/stp world", "ワールドテレポートを開く（スポーンか、遠くのランダムな場所へ）");
         helpLine(sender, ChatColor.YELLOW, "/stp event", "開催中のイベント地へテレポートする");
         helpLine(sender, ChatColor.YELLOW, "/stp set <" + range + "> [名前]", "現在地をスロットに登録する");
         helpLine(sender, ChatColor.YELLOW, "/stp delete <" + range + ">", "スロットの登録を削除する");
