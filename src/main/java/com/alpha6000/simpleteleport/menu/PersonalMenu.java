@@ -214,6 +214,7 @@ public final class PersonalMenu implements Listener {
                 gray(""),
                 hint("左クリック", "そのワールドのスポーンへ"),
                 hint("右クリック", "遠くのランダムな場所へ"),
+                gray("  運営が許可したワールドだけ"),
                 gray("  " + WorldTeleportMenu.RANDOM_WARNING_1),
                 gray("  " + WorldTeleportMenu.RANDOM_WARNING_2),
                 gray(""),

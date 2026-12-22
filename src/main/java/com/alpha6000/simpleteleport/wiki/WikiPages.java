@@ -208,7 +208,8 @@ public final class WikiPages {
                 .append("どちらも、どのワールドからでも飛べます（[[メニューの使い方>{{root}}/メニューの使い方]]）。\n\n");
         md.append("## ワールドテレポート\n\n")
                 .append(":ender_eye: メニューのエンダーアイか `/stp world` で開きます。")
-                .append("行き先を **左クリック** でそのワールドのスポーン、**右クリック** でスポーンから遠く離れたランダムな地上へ飛びます。\n\n")
+                .append("行き先を **左クリック** でそのワールドのスポーン、**右クリック** でスポーンから遠く離れたランダムな地上へ飛びます。")
+                .append("ランダムテレポートは、運営が許可したワールド（下の表で「使える」）だけで使えます。\n\n")
                 .append("**").append(WorldTeleportMenu.RANDOM_WARNING_1).append("。").append(WorldTeleportMenu.RANDOM_WARNING_2).append("。**");
         int minutes = settings.randomCooldownMinutes();
         if (minutes > 0) {
@@ -219,12 +220,13 @@ public final class WikiPages {
         if (entries.isEmpty()) {
             md.append("今は行き先が設定されていません。\n\n");
         } else {
-            md.append("| 行き先 | ワールド | スポーンの座標 |\n|:--|:--|:--|\n");
+            md.append("| 行き先 | ワールド | スポーンの座標 | ランダム |\n|:--|:--|:--|:--|\n");
             for (WorldTeleports.Entry entry : entries) {
                 org.bukkit.World world = entry.world();
                 md.append("| ").append(emoji(entry.icon())).append(cell(entry.name()))
                         .append(" | ").append(cell(entry.worldName()))
                         .append(" | ").append(world == null ? "（読み込まれていないワールド）" : coordinates(world.getSpawnLocation()))
+                        .append(" | ").append(entry.random() ? "使える" : "使えない")
                         .append(" |\n");
             }
             md.append('\n');

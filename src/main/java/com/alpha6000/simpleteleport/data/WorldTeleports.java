@@ -13,14 +13,17 @@ import java.util.UUID;
 
 /**
  * The worlds OPs offer in the world teleport menu, each with a name and an item icon, and each player's
- * cooldown for the random teleport. Kept in data.yml so the cooldown survives a restart.
+ * cooldown for the random teleport. The random teleport is off for a world until an OP allows it. Kept in data.yml so the cooldown survives a restart.
  */
 public final class WorldTeleports {
     /** Most worlds the menu has room for (four rows). */
     public static final int MAX_ENTRIES = 36;
 
-    /** A world offered in the menu. {@code world()} is null while that world is not loaded. */
-    public record Entry(String worldName, String name, Material icon) {
+    /**
+     * A world offered in the menu. {@code random} says whether its random teleport may be used: off until an
+     * OP allows it. {@code world()} is null while that world is not loaded.
+     */
+    public record Entry(String worldName, String name, Material icon, boolean random) {
         public World world() {
             return Bukkit.getWorld(worldName);
         }
@@ -53,7 +56,8 @@ public final class WorldTeleports {
             Object name = map.get("name");
             Material icon = map.get("icon") == null ? null : Material.matchMaterial(String.valueOf(map.get("icon")));
             entries.add(new Entry(String.valueOf(world), name == null ? String.valueOf(world) : String.valueOf(name),
-                    icon == null || !icon.isItem() || icon.isAir() ? defaultIcon(Bukkit.getWorld(String.valueOf(world))) : icon));
+                    icon == null || !icon.isItem() || icon.isAir() ? defaultIcon(Bukkit.getWorld(String.valueOf(world))) : icon,
+                    Boolean.TRUE.equals(map.get("random"))));
         }
         return entries;
     }
@@ -67,10 +71,10 @@ public final class WorldTeleports {
         return null;
     }
 
-    /** Adds the world, or replaces its name and icon if it is already there (keeping its place). */
-    public void put(String worldName, String name, Material icon) {
+    /** Adds the world, or replaces it if it is already there (keeping its place). */
+    public void put(Entry updated) {
+        String worldName = updated.worldName();
         List<Entry> entries = entries();
-        Entry updated = new Entry(worldName, name, icon);
         boolean replaced = false;
         for (int i = 0; i < entries.size(); i++) {
             if (entries.get(i).worldName().equals(worldName)) {
@@ -97,6 +101,7 @@ public final class WorldTeleports {
             map.put("world", entry.worldName());
             map.put("name", entry.name());
             map.put("icon", entry.icon().getKey().getKey());
+            map.put("random", entry.random());
             list.add(map);
         }
         data().set("world-teleports", list);

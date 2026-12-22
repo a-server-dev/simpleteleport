@@ -46,8 +46,9 @@ import java.util.function.Consumer;
 
 /**
  * The world teleport menu: one item per world the OPs offer. Left click goes to that world's spawn; right
- * click, after a yes/no, goes to a random spot on the ground far from spawn (with a long cooldown).
- * OPs add worlds with the button at the bottom and edit one with shift-click.
+ * click, after a yes/no, goes to a random spot on the ground far from spawn (with a long cooldown), but only
+ * in worlds where an OP has allowed it. OPs add worlds with the button at the bottom and edit one with
+ * shift-click.
  *
  * <pre>
  * ▪ ▪ ▪ ▪ [?] ▪ ▪ ▪ ▪
@@ -127,6 +128,7 @@ public final class WorldTeleportMenu implements Listener {
         List<Component> lore = new ArrayList<>();
         lore.add(hint("左クリック", "そのワールドのスポーンへ"));
         lore.add(hint("右クリック", "遠くのランダムな場所へ"));
+        lore.add(gray("  運営が許可したワールドだけ"));
         lore.add(gray(""));
         lore.add(plain(RANDOM_WARNING_1, NamedTextColor.GOLD));
         lore.add(plain(RANDOM_WARNING_2, NamedTextColor.GOLD));
@@ -161,10 +163,14 @@ public final class WorldTeleportMenu implements Listener {
         lore.add(info("スポーン", spawn.getBlockX() + ", " + spawn.getBlockY() + ", " + spawn.getBlockZ()));
         lore.add(gray(""));
         lore.add(hint("左クリック", "スポーンへテレポート"));
-        lore.add(hint("右クリック", "ランダムテレポート"));
-        lore.add(gray("  " + RANDOM_WARNING_1));
-        lore.add(gray("  " + RANDOM_WARNING_2));
-        lore.add(randomStatus(viewer));
+        if (entry.random()) {
+            lore.add(hint("右クリック", "ランダムテレポート"));
+            lore.add(gray("  " + RANDOM_WARNING_1));
+            lore.add(gray("  " + RANDOM_WARNING_2));
+            lore.add(randomStatus(viewer));
+        } else {
+            lore.add(gray("ランダムテレポート: このワールドでは使えません"));
+        }
         if (admin) {
             lore.add(gray(""));
             lore.add(hint("シフト+クリック", "設定（OP）"));
@@ -233,6 +239,10 @@ public final class WorldTeleportMenu implements Listener {
     /** Checks the cooldown, then warns in chat and asks yes or no in a dialog. */
     private void askRandom(Player player, WorldTeleports.Entry entry) {
         player.closeInventory();
+        if (!entry.random()) {
+            Msg.error(player, "「" + entry.name() + "」ではランダムテレポートは使えません。");
+            return;
+        }
         if (!canStartRandom(player, entry)) {
             return;
         }
@@ -281,6 +291,12 @@ public final class WorldTeleportMenu implements Listener {
     }
 
     private void startRandom(Player player, WorldTeleports.Entry entry) {
+        // Looked up again: an OP may have turned the random teleport off while the dialog was open.
+        WorldTeleports.Entry current = worlds.find(entry.worldName());
+        if (current == null || !current.random()) {
+            Msg.error(player, "「" + entry.name() + "」ではランダムテレポートは使えません。");
+            return;
+        }
         if (!canStartRandom(player, entry)) {
             return;
         }
@@ -364,13 +380,15 @@ public final class WorldTeleportMenu implements Listener {
             World world = candidates.get(index);
             String name = text(view, "name");
             Material icon = handIcon(p, world);
-            worlds.put(world.getName(), name.isEmpty() ? world.getName() : name, icon);
+            worlds.put(new WorldTeleports.Entry(world.getName(), name.isEmpty() ? world.getName() : name, icon, false));
             Msg.ok(p, "ワールドテレポートに「" + (name.isEmpty() ? world.getName() : name) + "」を追加しました（アイコン: "
                     + icon.getKey().getKey() + "）。");
             reopen(p);
         });
         show(player, "ワールドを追加",
                 List.of(DialogBody.plainMessage(Component.text("アイコンには、いま手に持っているアイテムを使います（素手ならワールドの種類から決めます）。",
+                        NamedTextColor.GRAY)),
+                        DialogBody.plainMessage(Component.text("ランダムテレポートは最初は使えません。許可するときは、追加したあとシフト+クリックの設定から。",
                         NamedTextColor.GRAY))),
                 inputs, List.of(add));
     }
@@ -387,7 +405,8 @@ public final class WorldTeleportMenu implements Listener {
                 return;
             }
             String name = text(view, "name");
-            worlds.put(entry.worldName(), name.isEmpty() ? entry.worldName() : name, entry.icon());
+            worlds.put(new WorldTeleports.Entry(entry.worldName(), name.isEmpty() ? entry.worldName() : name,
+                    entry.icon(), entry.random()));
             Msg.ok(p, "表示名を「" + (name.isEmpty() ? entry.worldName() : name) + "」にしました。");
             reopen(p);
         }));
@@ -396,10 +415,25 @@ public final class WorldTeleportMenu implements Listener {
                 return;
             }
             Material icon = handIcon(p, entry.world());
-            worlds.put(entry.worldName(), entry.name(), icon);
+            worlds.put(new WorldTeleports.Entry(entry.worldName(), entry.name(), icon, entry.random()));
             Msg.ok(p, "アイコンを " + icon.getKey().getKey() + " にしました。");
             reopen(p);
         }));
+        if (entry.random()) {
+            buttons.add(button("ランダムを禁止する", NamedTextColor.GOLD, "このワールドのランダムテレポートを使えなくします", (p, view) -> {
+                if (!Perms.isAdmin(p)) {
+                    return;
+                }
+                setRandom(p, entry, false);
+            }));
+        } else {
+            buttons.add(button("ランダムを許可する", NamedTextColor.AQUA, "このワールドでランダムテレポートを使えるようにします", (p, view) -> {
+                if (!Perms.isAdmin(p)) {
+                    return;
+                }
+                setRandom(p, entry, true);
+            }));
+        }
         buttons.add(button("一覧から外す", NamedTextColor.RED, "このワールドをワールドテレポートから外します", (p, view) -> {
             if (!Perms.isAdmin(p)) {
                 return;
@@ -411,8 +445,26 @@ public final class WorldTeleportMenu implements Listener {
             }, () -> openEditDialog(p, entry));
         }));
         show(player, entry.name() + " の設定",
-                List.of(DialogBody.plainMessage(Component.text("ワールド: " + entry.worldName(), NamedTextColor.GRAY))),
+                List.of(DialogBody.plainMessage(Component.text("ワールド: " + entry.worldName(), NamedTextColor.GRAY)),
+                        DialogBody.plainMessage(entry.random()
+                                ? Component.text("ランダムテレポート: 許可しています", NamedTextColor.AQUA)
+                                : Component.text("ランダムテレポート: 禁止しています", NamedTextColor.GRAY))),
                 inputs, buttons);
+    }
+
+    private void setRandom(Player player, WorldTeleports.Entry entry, boolean allowed) {
+        WorldTeleports.Entry current = worlds.find(entry.worldName());
+        if (current == null) {
+            reopen(player);
+            return;
+        }
+        worlds.put(new WorldTeleports.Entry(current.worldName(), current.name(), current.icon(), allowed));
+        if (allowed) {
+            Msg.ok(player, "「" + current.name() + "」でランダムテレポートを使えるようにしました。");
+        } else {
+            Msg.warn(player, "「" + current.name() + "」のランダムテレポートを使えなくしました。");
+        }
+        reopen(player);
     }
 
     /** The item in the main hand, or a block that suits the world when the hand is empty. */
